@@ -1,5 +1,9 @@
 # Mosaico Sala
 
+## Identidade — 14/12/2026
+
+**Studio Dragon Games · Universo MOSAICO** — identidade criativa da família MOSAICO. **Criação e Desenvolvimento:** Prof. Mário César Nascimento, PhD.
+
 Plataforma de atividades em grupo para a sala de aula: **cada grupo tem uma parte, ninguém tem o quadro completo, a turma junta as peças e supera a meta.** Quem conduz abre a sala; os alunos entram pelo celular, com um código ou QR, sem cadastro e sem instalar nada; o telão acompanha a aula.
 
 - **Site:** https://mosaico-sala.web.app

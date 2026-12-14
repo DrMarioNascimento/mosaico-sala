@@ -2,6 +2,13 @@
 
 Copyright © 2026 Mário César Nascimento. Todos os direitos reservados.
 
+
+## Identidade editorial — 14 de dezembro de 2026
+
+**Studio Dragon Games · Universo MOSAICO** — identidade criativa da família MOSAICO. **Criação e Desenvolvimento:** Prof. Mário César Nascimento, PhD.
+
+Esta identificação é exclusivamente editorial. Permanecem os titulares, o escopo, as autorizações, as restrições e os créditos de terceiros definidos neste documento. A marca do estúdio não constitui, por si, nova titularidade ou cessão de direitos.
+
 ## Titularidade
 
 O projeto **Mosaico Sala**, incluindo código, interfaces de planejamento, condução, telão e participação, motor de atividades e regras de sala, tipos de atividade (investigação por fragmentos, cadeado, cartões, pares, corrida, palavras cruzadas, sequência, quiz que faz pensar, análise de imagem e demais), a gramática do Mosaico Sala (fracionar, cooperar, competir para superar e atingir uma meta), o gerador de prompt e o guia para IA, a planilha-modelo, os casos prontos, o banco de termos de Fisiologia, textos, ícones e demais componentes originais, é criação de **Mário César Nascimento**.
