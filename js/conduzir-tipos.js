@@ -39,10 +39,25 @@ export function criarTipos(ctx) {
   const gruposComGente = () => A().grupos.filter(g => membrosDe(g.id).length).map(g => g.id);
   const env = e => ctx.tentativas(e.id);
   const proxN = (e, quem, letra) => E.envios.filter(x => x.etapaId === e.id && x.id.startsWith(`${e.id}__${quem}__${letra}`)).length + 1;
-  const pub = {};
-  async function gravar(dest, pk) { const k = JSON.stringify(limpo(pk)); if (pub[dest] === k) return; pub[dest] = k; await b.gravarPacote(E.codigo, dest, JSON.parse(k)); }
+  let pub = {};
+  let codigoPub;
+  function salaAtual() {
+    if (codigoPub !== E.codigo) { codigoPub = E.codigo; pub = {}; jogoPub = null; }
+    return E.codigo;
+  }
+  async function gravar(dest, pk) {
+    const codigo = salaAtual(), k = JSON.stringify(limpo(pk));
+    if (pub[dest] === k) return;
+    await b.gravarPacote(codigo, dest, JSON.parse(k));
+    if (codigo === E.codigo) pub[dest] = k;
+  }
   let jogoPub = null;
-  async function publicarJogo(j) { const k = JSON.stringify(limpo(j)); if (jogoPub === k) return; jogoPub = k; await b.atualizarSala(E.codigo, { jogo: JSON.parse(k) }); }
+  async function publicarJogo(j) {
+    const codigo = salaAtual(), k = JSON.stringify(limpo(j));
+    if (jogoPub === k) return;
+    await b.atualizarSala(codigo, { jogo: JSON.parse(k) });
+    if (codigo === E.codigo) jogoPub = k;
+  }
   const enviarComo = (e, id, autor, grupoId, dados) => b.enviar(E.codigo, id, { etapaId: e.id, escopo: 'tentativa', grupoId: grupoId ?? null, autor, dados, contingencia: false }).catch(() => {});
   const um = l => l[Math.floor(Math.random() * l.length)];
 
@@ -95,7 +110,7 @@ export function criarTipos(ctx) {
         ultima: est.ultima ? { cartas: est.ultima.cartas, acertou: est.ultima.acertou, quem: est.ultima.quem } : null, concluido: est.concluido, jogadas: est.jogadas, proxima: proxN(e, est.vez, 'r'), total: est.total, achados: Object.keys(est.achados).length });
       return;
     }
-    for (const [g, S] of Object.entries(est)) await gravar(g, { ...base, cartas: tabuleiroVisivel(e.config, j.prep, S).map(x => x.por ? { ...x, por: ctx.nomeDe(x.por) } : x), tentativas: S.tentativas, achados: Object.keys(S.achados).length, total: S.total,
+    for (const [g, S] of Object.entries(est)) await gravar(g, { ...base, proximaJ: Object.fromEntries(membrosDe(g).map(u => [u, proxN(e,u,'j')])), cartas: tabuleiroVisivel(e.config, j.prep, S).map(x => x.por ? { ...x, por: ctx.nomeDe(x.por) } : x), tentativas: S.tentativas, achados: Object.keys(S.achados).length, total: S.total,
       ultima: S.ultima ? { cartas: S.ultima.cartas, acertou: S.ultima.acertou, quem: ctx.nomeDe(S.ultima.quem) } : null, concluido: S.concluido, posicao: S.posicao ?? null });
   }
 
@@ -149,7 +164,8 @@ export function criarTipos(ctx) {
       respondidos: X ? ms.filter(u => X.individuais[u]).map(u => ctx.nomeDe(u)) : [], membros: ms.length,
       individuais: X && fase !== 'individual' && c.mostrarIndividuais !== false ? distribuicaoIndividual(est, q, ms) : null,
       votos: X && c.consenso === 'todos' ? Object.fromEntries(ms.filter(u => X.votos[u]).map(u => [ctx.nomeDe(u), X.votos[u]])) : null,
-      doGrupo: X?.grupo[g]?.alternativaId || null, certaId, revelacao: rev, placar: est.placar[g], proximaG: proxN(e, g, 'g')
+      doGrupo: X?.grupo[g]?.alternativaId || null, certaId, revelacao: rev, placar: est.placar[g], proximaG: proxN(e, g, 'g'),
+      proximaT: Object.fromEntries(ms.map(u => [u,proxN(e,u,'t')])), proximaV: Object.fromEntries(ms.map(u => [u,proxN(e,u,'v')]))
     });
     await publicarJogo({ tipo: 'equipe', etapaId: e.id, q, total: c.perguntas.length, fase, pergunta: P && fase !== 'espera' ? { enunciado: P.enunciado, alternativas: P.alternativas } : null,
       respondidos: Object.fromEntries(Object.entries(j.grupos).map(([g, ms]) => [g, { n: X ? ms.filter(u => X.individuais[u]).length : 0, de: ms.length, grupo: !!X?.grupo[g] }])),

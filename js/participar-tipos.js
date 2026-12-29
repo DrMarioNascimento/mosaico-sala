@@ -142,7 +142,7 @@ export function criarTelas(ctx) {
         if (sel.cartas.length === 2) {
           const [a, bb] = sel.cartas;
           const id = telao ? `${S().etapaAtual}__${g()}__r` : `${S().etapaAtual}__${uid()}__j`;
-          ctx.enviar(id, telao ? pk.proxima : 1, { cartas: [a, bb] }, g()).then(() => { pend[chave] = marca; ctx.redesenhar(); }).catch(e => { sel.cartas = []; ctx.aviso(e.message, 'erro'); ctx.redesenhar(); });
+          ctx.enviar(id, telao ? pk.proxima : (pk.proximaJ?.[uid()] || 1), { cartas: [a, bb] }, g()).then(() => { pend[chave] = marca; ctx.redesenhar(); }).catch(e => { sel.cartas = []; ctx.aviso(e.message, 'erro'); ctx.redesenhar(); });
         }
         ctx.redesenhar();
       };
@@ -200,7 +200,7 @@ export function criarTelas(ctx) {
     if (pk.fase === 'individual') {
       const ja = pk.respondidos.includes(meuNome) || pend[chave + 'i'];
       if (ja) caixa.append(h('p', { class: 'aviso', 'data-tipo': 'ok' }, 'Resposta individual enviada. Aguarde a fase do grupo.'), h('small', { class: 'sutil' }, `${pk.respondidos.length} de ${pk.membros} do grupo responderam.`));
-      else caixa.append(h('p', { class: 'sutil' }, 'Responda sozinho, sem conversar.'), h('div', { class: 'corrida-alts' }, alts.map(a => h('button', { class: 'corrida-alt', 'data-auto': 'alt', onclick: () => ctx.enviar(`${S().etapaAtual}__${uid()}__t`, 1, { q: pk.q, alternativaId: a.id }, g()).then(() => { pend[chave + 'i'] = true; ctx.redesenhar(); }).catch(e => ctx.aviso(e.message, 'erro')) }, a.texto))));
+      else caixa.append(h('p', { class: 'sutil' }, 'Responda sozinho, sem conversar.'), h('div', { class: 'corrida-alts' }, alts.map(a => h('button', { class: 'corrida-alt', 'data-auto': 'alt', onclick: () => ctx.enviar(`${S().etapaAtual}__${uid()}__t`, pk.proximaT?.[uid()] || 1, { q: pk.q, alternativaId: a.id }, g()).then(() => { pend[chave + 'i'] = true; ctx.redesenhar(); }).catch(e => ctx.aviso(e.message, 'erro')) }, a.texto))));
       return caixa;
     }
     if (pk.individuais) {
@@ -211,7 +211,7 @@ export function criarTelas(ctx) {
       if (pk.doGrupo) { caixa.append(h('p', { class: 'aviso', 'data-tipo': 'ok' }, 'Resposta do grupo: ', h('strong', {}, String(pk.pergunta.alternativas.find(a => a.id === pk.doGrupo)?.texto || '').replace(/[.。]+$/, '')), '. Aguardem a revelação.')); return caixa; }
       if (pk.consenso === 'todos') {
         const meu = pk.votos?.[meuNome];
-        caixa.append(h('p', {}, 'Debatam. A resposta do grupo vale quando todos votarem igual.'), h('div', { class: 'corrida-alts' }, alts.map(a => h('button', { class: 'corrida-alt' + (meu === a.id ? ' ativo' : ''), 'data-auto': 'alt', onclick: () => ctx.enviar(`${S().etapaAtual}__${uid()}__v`, 1, { q: pk.q, alternativaId: a.id }, g()).catch(e => ctx.aviso(e.message, 'erro')) }, a.texto))),
+        caixa.append(h('p', {}, 'Debatam. A resposta do grupo vale quando todos votarem igual.'), h('div', { class: 'corrida-alts' }, alts.map(a => h('button', { class: 'corrida-alt' + (meu === a.id ? ' ativo' : ''), 'data-auto': 'alt', onclick: () => ctx.enviar(`${S().etapaAtual}__${uid()}__v`, pk.proximaV?.[uid()] || 1, { q: pk.q, alternativaId: a.id }, g()).catch(e => ctx.aviso(e.message, 'erro')) }, a.texto))),
           pk.votos && h('small', { class: 'sutil' }, 'Votos: ' + Object.entries(pk.votos).map(([n, v]) => `${n} → ${pk.pergunta.alternativas.find(a => a.id === v)?.texto?.slice(0, 18)}`).join(' · ')));
       } else if (souLider(g())) {
         const r = ctx.rascunho('eqg-' + chave);
