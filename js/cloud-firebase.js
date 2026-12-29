@@ -7,7 +7,7 @@
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.3.0/firebase-app.js';
 import { getAuth, signInAnonymously, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/12.3.0/firebase-auth.js';
-import { getFirestore, doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, writeBatch, query, where } from 'https://www.gstatic.com/firebasejs/12.3.0/firebase-firestore.js';
+import { getFirestore, doc, collection, getDoc, getDocFromServer, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, writeBatch, query, where } from 'https://www.gstatic.com/firebasejs/12.3.0/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 
 // ?perfil=N (simulador de aula): cada "celular" simulado usa uma instância própria do Firebase,
@@ -33,7 +33,41 @@ async function comPrazo(c, gravar) {
   catch (e) { if (e?.code === 'permission-denied' || e?.message === 'recusado') return gravar({}); throw e; }
 }
 
+// O titular pode retomar a sala em outra aba. Toda gravação de condução
+// confere a posse na própria transação, inclusive pacotes em trânsito.
+const sessao = crypto.randomUUID();
+const conduzidas = new Set();
+const inativa = () => new Error('Outra janela assumiu a sala. Este painel está inativo.');
+const conferir = async (tx,c) => {
+  const atual = (await tx.get(sala(c))).data();
+  if (!conduzidas.has(c) || atual?.conducao !== sessao || atual.status !== 'open') throw inativa();
+};
+let ajuste = 0;
+async function calibrar(c, chave) {
+  const s = await getDocFromServer(sala(c));
+  const instante = s.data()?.[chave]?.toMillis?.();
+  if (instante) ajuste = instante - Date.now();
+}
+// Comparar os valores sem depender da ordem dos campos devolvida pelo Firestore.
+const canonico = x => JSON.stringify(x, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v);
+
 export const backend = {
+  agora: () => Date.now() + ajuste,
+  mesmoPainel(c, s) { return !conduzidas.has(c) || s?.conducao === sessao; },
+  async reassumir(c) {
+    await runTransaction(db, async tx => {
+      const s = (await tx.get(sala(c))).data();
+      if (s?.owner !== auth.currentUser?.uid || s?.status !== 'open') throw inativa();
+      tx.update(sala(c), { conducao: sessao, retomadaEm: serverTimestamp() });
+    });
+    conduzidas.add(c);
+    await calibrar(c,'retomadaEm').catch(() => {});
+  },
+  async conferirEnvio(c,id) {
+    const s = await getDocFromServer(doc(sala(c), 'envios', id));
+    return s.exists() ? { id, ...s.data() } : null;
+  },
   modo: 'firebase',
 
   async identificar() {
@@ -63,9 +97,11 @@ export const backend = {
         await runTransaction(db, async tx => {
           if ((await tx.get(sala(codigo))).exists()) throw new Error('colisao');
           const expiresAt = Timestamp.fromMillis(Date.now() + 24 * 3600e3);
-          tx.set(sala(codigo), { ...dados, createdAt: serverTimestamp(), expiresAt });
+          tx.set(sala(codigo), { ...dados, conducao: sessao, createdAt: serverTimestamp(), expiresAt });
           prazos.set(codigo, expiresAt);
         });
+        conduzidas.add(codigo);
+        await calibrar(codigo, 'createdAt').catch(() => {});
         return codigo;
       } catch (e) { if (e.message !== 'colisao') throw e; }
     }
@@ -74,13 +110,39 @@ export const backend = {
 
   async lerSala(c) { const s = await getDoc(sala(c)); if (s.exists() && s.data().expiresAt) prazos.set(c, s.data().expiresAt); return s.exists() ? s.data() : null; },
   observarSala(c, cb, erro) { return onSnapshot(sala(c), s => cb(s.exists() ? s.data() : null), erro); },
-  atualizarSala(c, patch) { return updateDoc(sala(c), patch); },
+  atualizarSala(c, patch) {
+    return runTransaction(db, async tx => {
+      await conferir(tx,c);
+      tx.update(sala(c), patch);
+    });
+  },
 
   async lerMembro(c, uid) { const s = await getDoc(doc(sala(c), 'members', uid)); return s.exists() ? s.data() : null; },
-  entrar(c, uid, nome) { return comPrazo(c, extra => setDoc(doc(sala(c), 'members', uid), { nome, entrouEm: Date.now(), ...extra })); },
+  async entrar(c, uid, nome) {
+    const ref = doc(sala(c), 'members', uid);
+    await comPrazo(c, extra => setDoc(ref, { nome, entrouEm: serverTimestamp(), ...extra }));
+    try {
+      const em = (await getDocFromServer(ref)).data()?.entrouEm?.toMillis?.();
+      if (em) {
+        ajuste = em - Date.now();
+        localStorage.setItem('mosaico-relogio-' + c, String(ajuste));
+      }
+    } catch { /* A entrada já foi confirmada. O painel ainda julga pelo horário do servidor. */ }
+  },
+  restaurarHora(c) {
+    try {
+      const delta = Number(localStorage.getItem('mosaico-relogio-' + c));
+      if (Number.isFinite(delta)) ajuste = delta;
+    } catch {}
+  },
   observarMembros(c, cb, erro) { return onSnapshot(collection(sala(c), 'members'), s => cb(s.docs.map(d => ({ uid: d.id, ...d.data() }))), erro); },
 
-  gravarPacote(c, id, dados) { return comPrazo(c, extra => setDoc(doc(sala(c), 'pacotes', id), { ...dados, ...extra })); },
+  gravarPacote(c, id, dados) {
+    return comPrazo(c, extra => runTransaction(db, async tx => {
+      await conferir(tx,c);
+      tx.set(doc(sala(c), 'pacotes', id), { ...dados, ...extra });
+    }));
+  },
   observarPacote(c, id, cb, erro) { return onSnapshot(doc(sala(c), 'pacotes', id), s => cb(s.exists() ? s.data() : null), erro); },
 
   async enviar(c, id, dados) { return comPrazo(c, extra => this.enviarSemPrazo(c, id, { ...dados, ...extra })); },
@@ -89,7 +151,13 @@ export const backend = {
     // A regra deixa ler um envio inexistente ou o próprio; nunca permite sobrescrever.
     try {
       await runTransaction(db, async tx => {
-        if ((await tx.get(ref)).exists()) throw new Error('ja-enviado');
+        if (conduzidas.has(c)) await conferir(tx,c);
+        const anterior = (await tx.get(ref)).data();
+        if (anterior) {
+          if (dados.escopo === 'tentativa' && anterior.autor === dados.autor &&
+              anterior.grupoId === dados.grupoId && canonico(anterior.dados) === canonico(dados.dados)) return;
+          throw new Error('ja-enviado');
+        }
         tx.set(ref, { ...dados, enviadoEm: serverTimestamp() });
       });
     } catch (e) {

@@ -25,7 +25,7 @@ const pacotes = {}, inscricoes = {};
 // Tipos novos (memória, corrida, cruzadas, quiz que faz pensar, análise de imagem): js/participar-tipos.js
 const TP = criarTelas({ sala: () => sala, uid: () => uid, pacotes, b, explicar: (...a) => explicar(...a), carregando: () => carregando(),
   enviar: (prefixo, minimo, dados, grupoId) => enviarTentativa(prefixo, minimo, dados, grupoId), botaoConfirmar: (...a) => botaoConfirmar(...a), listaOpcoes: (...a) => listaOpcoes(...a), ordemDaSala: (...a) => ordemDaSala(...a),
-  rascunho: k => rascunho(k), contador: (...a) => contador(...a), agora: () => Date.now(), grupoDe: s => grupoDe(s), nomeDe: (s, u) => nomeDe(s, u),
+  rascunho: k => rascunho(k), contador: (...a) => contador(...a), agora: () => b.agora?.() ?? Date.now(), grupoDe: s => grupoDe(s), nomeDe: (s, u) => nomeDe(s, u),
   redesenhar: () => { chaveRenderizada = ''; render(); }, aviso: (t, k) => aviso($('status'), t, k) });
 const rascunhos = {};
 let chaveRenderizada = '', autoTimer = null;
@@ -101,6 +101,7 @@ $('entrar').onclick = async () => {
 
 function conectar(c) {
   codigo = c;
+  b.restaurarHora?.(c);
   manterTelaAcesa();
   $('entrada').hidden = true; $('jogo').hidden = false;
   $('identidade').textContent = meuNome + ' · sala ' + c;
@@ -290,8 +291,8 @@ function tarefaMontagem(info) {
 // ---------- cadeado do grupo e quiz entre grupos ----------
 // O celular só manda a escolha; quem conduz confere e devolve certo/errado (e o pedaço, no cadeado por fragmentos).
 const pendentes = {};          // tentativas enviadas, à espera da conferência
-const proximos = {};           // contador local das tentativas (id do envio)
-const agora = () => Date.now();
+const emTransito = new Map();
+const agora = () => b.agora?.() ?? Date.now();
 const liberado = t => t.estado !== 'certa' && agora() >= (t.liberaEm || 0);
 
 function chaveDesafio() {
@@ -325,14 +326,19 @@ setInterval(() => {
 }, 1000);
 const contador = (ate, formato) => { const r = Math.max(0, Math.ceil((ate - agora()) / 1000)); return h('strong', { 'data-ate': ate, 'data-formato': formato || '' }, formato === 'relogio' ? `${Math.floor(r / 60)}:${String(r % 60).padStart(2, '0')}` : `${r} s`); };
 
-/** Envia uma tentativa com id novo (etapa__quem__t1, t2…); se o número já foi usado, tenta o seguinte. */
+// A próxima tentativa é autorizada pelo pacote recebido do painel. Reenviar
+// antes dessa confirmação mantém o mesmo documento, inclusive após recarregar.
 async function enviarTentativa(prefixo, minimo, dados, grupoId) {
-  let n = Math.max(minimo || 1, proximos[prefixo] || 1);
-  for (let k = 0; k < 8; k++, n++) {
-    try { await b.enviar(codigo, prefixo + n, { etapaId: sala.etapaAtual, escopo: 'tentativa', grupoId, autor: uid, dados, contingencia: false }); proximos[prefixo] = n + 1; return; }
-    catch (e) { if (e.message !== 'ja-enviado') throw e; }
-  }
-  throw new Error('Não foi possível enviar. Tente de novo.');
+  const etapaId = sala.etapaAtual, id = prefixo + Math.max(minimo || 1, 1);
+  if (!prefixo.startsWith(etapaId + '__')) throw new Error('A etapa mudou. Confira a pergunta.');
+  if (emTransito.has(id)) throw new Error('Aguarde a confirmação da tentativa anterior.');
+  emTransito.set(id, true);
+  try {
+    await b.enviar(codigo, id, { etapaId, escopo: 'tentativa', grupoId, autor: uid, dados, contingencia: false });
+  } catch (e) {
+    if (e.message === 'ja-enviado') throw new Error('Tentativa já registrada. Aguarde a atualização do painel.');
+    throw e;
+  } finally { emTransito.delete(id); }
 }
 
 function placaCadeado(pk) {
@@ -437,7 +443,7 @@ function tarefaQuiz(info) {
     const msg = h('p', { class: 'aviso', hidden: true });
     caixa.append(botaoConfirmar('Responder pelo grupo', async () => {
       if (!r.escolha) throw new Error('Escolham uma alternativa.');
-      if (agora() > fim + 1000) throw new Error('O tempo acabou.');
+      // A decisão usa o carimbo do servidor. O relógio do aparelho só orienta o grupo.
       await b.enviar(codigo, pk.envioId, { etapaId: pk.etapaId, escopo: 'tentativa', grupoId: pk.grupoId, autor: uid, dados: { rodada: pk.rodada, alternativaId: r.escolha }, contingencia: false });
     }, msg), msg);
     return caixa;

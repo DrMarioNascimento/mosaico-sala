@@ -34,7 +34,17 @@ const E = { conta: null, atividade: null, diags: [], importacao: [], dispensadas
 let inscricoes = [], relogio = null;
 
 // ---------------- persistência local ----------------
+let desativado = false;
+function desativarPainel() {
+  desativado = true;
+  inscricoes.splice(0).forEach(f => f());
+  clearInterval(relogio);
+  for (const nome of ['atividade','sala','grupos','conducao']) $('aba-' + nome).inert = true;
+  $('abas').inert = true;
+  avisoGeral('A sala foi retomada em outra janela. Para voltar a conduzir aqui, recarregue a página.', 'alerta');
+}
 function salvar() {
+  if (desativado) return;
   try { localStorage.setItem(GUARDA, JSON.stringify({ atividade: E.atividade, plano: E.plano, escolha: E.escolha, turma: E.turma, aplicacaoId: E.aplicacaoId, origemTipo: E.origemTipo, origemId: E.origemId, codigo: E.codigo, dispensadas: [...E.dispensadas], contingencias: E.contingencias, jogo: E.jogo })); } catch {}
 }
 /** Atividade enviada pelo botão “Dar esta aula” do Planejamento. Fica guardada até poder entrar (sem sala aberta). */
@@ -116,9 +126,12 @@ async function iniciar(conta) {
   if (g?.codigo) {
     try {
       const s = await b.lerSala(g.codigo);
-      if (s && s.owner === conta.uid && s.status === 'open') conectarSala(g.codigo);
+      if (s && s.owner === conta.uid && s.status === 'open') {
+        await b.reassumir?.(g.codigo);
+        conectarSala(g.codigo);
+      }
       else { E.codigo = null; salvar(); }
-    } catch { E.codigo = null; }
+    } catch (e) { falha(e); return; }
   }
   if (!E.codigo && await carregarPedido()) return faxina();
   if (receberDoPlanejamento()) return faxina();
@@ -519,6 +532,7 @@ function conectarSala(codigo) {
   E.codigo = codigo;
   inscricoes.forEach(f => f()); inscricoes = [];
   inscricoes.push(b.observarSala(codigo, s => {
+    if (s && b.mesmoPainel && !b.mesmoPainel(codigo,s)) return desativarPainel();
     E.sala = s;
     if (!s) { E.codigo = null; salvar(); avisoGeral('A sala não existe mais.', 'alerta'); }
     renderSala(); renderGrupos(); renderConducao(); renderTopo();
@@ -556,6 +570,10 @@ async function aoMudarMembros(lista) {
 
 async function encerrarSala() {
   const c = E.codigo;
+  // Fechar sob a posse atual antes de iniciar a remoção das subcoleções.
+  if (desativado) return;
+  try { await b.atualizarSala(c, { status: 'closed', entradaAberta: false }); }
+  catch (e) { falha(e); return; }
   inscricoes.forEach(f => f()); inscricoes = [];
   try { await b.apagarSala(c); marcarPendente(c, false); avisoGeral('Sala encerrada. Nenhum dado dos participantes ficou guardado.', 'ok'); }
   catch (e) {
@@ -575,7 +593,7 @@ async function faxina() {
       const s = await b.lerSala(c);
       if (!s || s.owner !== E.conta.uid) { marcarPendente(c, false); continue; }
       const criada = typeof s.createdAt === 'number' ? s.createdAt : s.createdAt?.toMillis?.() || 0;
-      if (s.status === 'closed' || Date.now() - criada > 6 * 3600e3) { await b.apagarSala(c); marcarPendente(c, false); }
+      if (s.status === 'closed' || (s.expiresAt?.toMillis?.() || criada + 24 * 3600e3) < Date.now()) { await b.apagarSala(c); marcarPendente(c, false); }
     } catch (e) { console.warn('faxina', c, e); }
   }
   // Salas da mesma conta abertas em outro aparelho: o servidor sabe quais são. Apaga as vencidas (prazo de 24 h) e as já fechadas.
@@ -946,7 +964,7 @@ async function publicarCadeado(e) {
   const c = e.config, comTarefa = new Set();
   const base = { etapaId: e.id, titulo: e.titulo, instrucao: e.instrucao || '', tipo: 'cadeado', regra: c.regra, espera: c.espera ?? 30 };
   const resumo = G => ({ acertos: G.acertos, necessarios: G.necessarios, membros: G.membros, total: G.totalFragmentos, destravado: G.destravado, posicao: G.posicao ?? null });
-  const gravar = async (uid, pk) => { const k = JSON.stringify(pk); if (E.pub[uid] === k) return; E.pub[uid] = k; await b.gravarPacote(E.codigo, uid, pk); };
+  const gravar = async (uid, pk) => { const k = JSON.stringify(pk); if (E.pub[uid] === k) return; await b.gravarPacote(E.codigo, uid, pk); E.pub[uid] = k; };
   for (const [g, G] of Object.entries(est)) {
     const ld = lider(g);
     for (const [uid, ts] of Object.entries(G.porUid)) {
@@ -1012,7 +1030,7 @@ async function proximaPerguntaQuiz(e) {
   const r = sortearGrupo(j.fila, gruposComGente());
   if (!r.grupo) return avisoGeral('Nenhum grupo com participantes.', 'alerta');
   j.fila = r.fila; j.idx++;
-  j.vez = { idx: j.idx, grupoId: r.grupo, tentados: [r.grupo], inicio: Date.now(), segundos: e.config.segundos ?? 60, estado: 'respondendo', repasseDe: null };
+  j.vez = { idx: j.idx, grupoId: r.grupo, tentados: [r.grupo], inicio: (b.agora?.() ?? Date.now()), segundos: e.config.segundos ?? 60, estado: 'respondendo', repasseDe: null };
   await entregarPerguntaQuiz(e, j.vez);
   await publicarQuiz(e); renderConducao();
 }
@@ -1027,18 +1045,24 @@ async function recolherPerguntaQuiz(e, v) {
 /** Resposta do líder da vez (ou tempo esgotado). Errou: repassa uma vez a outro grupo sorteado, ou revela. */
 async function avaliarVezQuiz(e, porTempo = false) {
   const j = E.jogo[e.id], v = j?.vez; if (!v || v.estado !== 'respondendo') return;
-  const env = E.envios.find(x => x.id === idVezQuiz(e, v));
+  const id = idVezQuiz(e, v);
+  let env = E.envios.find(x => x.id === id);
+  // O aviso local pode chegar depois do prazo. No fechamento, conferir o
+  // documento confirmado pelo servidor antes de declarar falta de resposta.
+  if (!env && porTempo && b.conferirEnvio) env = await b.conferirEnvio(E.codigo, id);
+  if (desativado || j.vez !== v || E.sala.etapaAtual !== e.id) return;
+  if (env && tMs(env.enviadoEm) > v.inicio + v.segundos * 1000 + 1500) env = null;
   if (!env && !porTempo) return;
   const certa = A().docente?.respostas?.[e.id]?.perguntas?.[e.config.perguntas[v.idx].id]?.corretaId;
   const acertou = !!env && env.dados?.alternativaId === certa;
-  j.historico.push({ idx: v.idx, grupoId: v.grupoId, acertou, repasse: !!v.repasseDe, tempo: !env });
   await recolherPerguntaQuiz(e, v);
+  j.historico.push({ idx: v.idx, grupoId: v.grupoId, acertou, repasse: !!v.repasseDe, tempo: !env });
   if (acertou) { j.placar[v.grupoId] = (j.placar[v.grupoId] || 0) + 1; v.estado = 'certo'; }
   else if ((e.config.aoErrar || 'repassar') === 'repassar' && !v.repasseDe) {
     const r = sortearGrupo(j.fila, gruposComGente(), v.tentados);
     if (r.grupo) {
       j.fila = r.fila;
-      j.vez = { idx: v.idx, grupoId: r.grupo, tentados: [...v.tentados, r.grupo], inicio: Date.now(), segundos: v.segundos, estado: 'respondendo', repasseDe: v.grupoId, motivoRepasse: env ? 'errou' : 'tempo' };
+      j.vez = { idx: v.idx, grupoId: r.grupo, tentados: [...v.tentados, r.grupo], inicio: (b.agora?.() ?? Date.now()), segundos: v.segundos, estado: 'respondendo', repasseDe: v.grupoId, motivoRepasse: env ? 'errou' : 'tempo' };
       await entregarPerguntaQuiz(e, j.vez);
       await publicarQuiz(e); renderConducao();
       return;
@@ -1051,7 +1075,7 @@ function verificarTempoQuiz() {
   const s = E.sala; if (!s || s.fase !== 'etapa') return;
   const e = etapa(s.etapaAtual); if (e?.typeId !== 'quiz_grupos') return;
   const v = E.jogo[e.id]?.vez;
-  if (v?.estado === 'respondendo' && Date.now() > v.inicio + v.segundos * 1000 + 1500) emSerie(() => avaliarVezQuiz(e, true));
+  if (v?.estado === 'respondendo' && (b.agora?.() ?? Date.now()) > v.inicio + v.segundos * 1000 + 1500) emSerie(() => avaliarVezQuiz(e, true));
 }
 async function fecharVezQuiz(e) {
   const v = E.jogo[e.id]?.vez;
@@ -1140,7 +1164,7 @@ async function publicarCartoes(e) {
   const est = estadoAtualCartoes(e); if (!est) return;
   const j = E.jogo[e.id], { c } = motorQuadro(e), rep = e.participacao.organizacao === 'representantes';
   const texto = id => c.cartoes.find(x => x.id === id)?.texto || '';
-  const gravar = async (dest, pk) => { const k = JSON.stringify(pk); if (E.pub['c:' + dest] === k) return; E.pub['c:' + dest] = k; await b.gravarPacote(E.codigo, dest, JSON.parse(k)); };
+  const gravar = async (dest, pk) => { const k = JSON.stringify(pk); if (E.pub['c:' + dest] === k) return; await b.gravarPacote(E.codigo, dest, JSON.parse(k)); E.pub['c:' + dest] = k; };
   for (const [conj, S] of Object.entries(est)) {
     const P = j.prep.quadros[conj];
     const pk = {
