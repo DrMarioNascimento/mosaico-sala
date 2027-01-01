@@ -94,6 +94,7 @@ async function iniciar(conta) {
   await carregarBiblioteca();
   try { P.aplicacoes = await b.listarAplicacoes(); } catch { P.aplicacoes = []; }
   if (souAdmin()) carregarMestres();
+  await b.limparInativas();
   carregarSalasAbertas();
   P.fase = faseDoHash();
   if(!autoriaInicialAberta && new URLSearchParams(location.search).get('criar')==='texto'){autoriaInicialAberta=true;P.fase='criar';}

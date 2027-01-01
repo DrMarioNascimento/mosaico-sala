@@ -34,6 +34,32 @@ function meuUid() {
 
 export const backend = {
   modo: 'ensaio',
+  manterPresenca(c) {
+    const base = 'rooms/' + c;
+    const criado = ler(base)?.createdAt;
+    const enviar = () => {
+      const atual = ler(base);
+      if (atual?.status === 'open' && atual.createdAt === criado) gravar(base+'/sinais/atividade', { recebido:Date.now() });
+    };
+    enviar();
+    const t = setInterval(enviar, 240000);
+    return () => clearInterval(t);
+  },
+  async limparInativas() {
+    const apagadas = [];
+    for (const { codigo } of await this.listarMinhasSalas()) {
+      const base = 'rooms/' + codigo;
+      const s = ler(base);
+      if (!s || s.owner !== meuUid()) continue;
+      const tempos = chaves(base+'/').map(k=>{const v=ler(k);return v?.recebido || v?.entrouEm || v?.enviadoEm || 0;});
+      const ultima = Math.max(s.createdAt || 0, s.atualizadoEm || 0, ...tempos);
+      if (s.status === 'closed' || (ultima > 0 && Date.now()-ultima > 3600000)) {
+        await this.apagarSala(codigo);
+        apagadas.push(base);
+      }
+    }
+    return apagadas;
+  },
   async identificar() { return meuUid(); },
   entrarGoogle() { return Promise.resolve({ uid: meuUid(), email: 'ensaio@local' }); },
   sair() { return Promise.resolve(); },
@@ -49,7 +75,7 @@ export const backend = {
   },
   async lerSala(c) { return ler('rooms/' + c); },
   observarSala(c, cb) { return observar(k => k === 'rooms/' + c, () => cb(ler('rooms/' + c))); },
-  async atualizarSala(c, patch) { const s = ler('rooms/' + c); if (!s) throw new Error('Sala inexistente'); gravar('rooms/' + c, { ...s, ...patch }); },
+  async atualizarSala(c, patch) { const s = ler('rooms/' + c); if (!s) throw new Error('Sala inexistente'); gravar('rooms/' + c, { ...s, ...patch, atualizadoEm:Date.now() }); },
 
   async lerMembro(c, uid) { return ler(`rooms/${c}/members/${uid}`); },
   async entrar(c, uid, nome) {

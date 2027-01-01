@@ -17,7 +17,7 @@ Plataforma de atividades em grupo para a sala de aula: **cada grupo tem uma part
 - **Criação com IA:** o professor envia o material (texto, PDF, Word), define turma, tempo e objetivo, e recebe uma proposta para revisar. A geração integrada (Gemini, via Firebase AI Logic) é só para professores autorizados; os demais usam o caminho com IA externa.
 - **Administração** (administradores fixos): todas as atividades de todos os professores (abrir cópia, apagar), salas abertas e vencidas (encerrar) e a lista de professores autorizados.
 - **Alternativas sorteadas por aluno:** a ordem do autor nunca entrega a resposta. Onde o telão mostra a lista com letras (quiz entre grupos, equipe), a ordem é a mesma para a sala toda.
-- **Salas apagadas sozinhas:** prazo de 24 h, faxina das vencidas ao abrir *Aplicar em sala* e política de TTL do Firestore como garantia. Ver [OPERACAO-SALAS.md](OPERACAO-SALAS.md).
+- **Salas inativas** são apagadas no próximo acesso de quem as criou, após mais de uma hora sem atividade. Ver [OPERACAO-SALAS.md](OPERACAO-SALAS.md).
 - **Ícones 3D** num estilo só, com o mesmo tamanho óptico, em `assets/ilustracoes/3d/` (ver [ICONES-3D.md](ICONES-3D.md)).
 
 ## Acesso
@@ -83,7 +83,7 @@ O manual explica cada uma e por que é um recurso pedagógico importante.
 - As respostas esperadas **nunca** vão ao servidor durante a aula: ficam no aparelho de quem conduz. Só vai ao telão e aos celulares o que quem conduz revela.
 - Cada grupo lê só o próprio pacote; envios são criados e nunca sobrescritos; o prazo gravado por um aluno tem de ser o da sala.
 - A introdução da atividade é pública (telão e celulares); a validação avisa quando ela parece falar com quem conduz.
-- Encerrar a sala apaga participantes, pacotes, envios e a sala. Salas vencidas são apagadas na volta de quem conduz e pelo TTL do Firestore.
+- Encerrar a sala apaga participantes, pacotes, envios e a sala. A limpeza também ocorre após mais de uma hora sem atividade, quando a mesma pessoa abre *Aplicar em sala* ou *Planejamento*.
 - Lista de mestres: e-mails fixos em `firestore.rules` (função `fixos()`, os mesmos de `ADMINS` em `js/mestres.js`) + o documento `config/mestres`. Os administradores editam a lista em Planejamento → Administração.
 - Relatório da aula: planilha .csv com envios e acertos por etapa e por grupo, sem nomes nem identificadores.
 - Material enviado à geração integrada vai ao Gemini (Google); nenhum dado de participante é enviado.
@@ -103,7 +103,8 @@ js/icones.js       Ícones 3D (assets/ilustracoes/3d) e de linha
 js/backend.js      Escolhe Firebase ou ensaio local
 js/cloud-*.js      Firebase (Firestore + Auth) / ensaio (localStorage)
 casos/             Modelos prontos (listados em js/casos.js)
-firestore.rules    Regras do Firestore (publicadas à mão no console)
+firestore.rules    Regras de desenvolvimento
+firestore-producao.rules    Regras usadas na publicação
 tests/             Testes do núcleo e dos modelos
 tests/rules/       Testes das regras no emulador do Firestore
 tests/e2e/         Aula completa de cada modelo, com celulares simulados (Playwright)
@@ -120,9 +121,9 @@ sw.js, manifest.webmanifest   App instalável; as páginas abrem mesmo com a int
 ## Publicação
 
 - Firebase Hosting, projeto `mosaico-sala`, publicado a cada push na `main` (`.github/workflows/firebase-hosting.yml`).
-- **Regras do Firestore:** a conta de serviço do fluxo automático não tem permissão para publicá-las (HTTP 403). Cole o `firestore.rules` em Firestore → Regras no console, ou dê a ela o papel *Firebase Rules Admin*.
+- **Regras do Firestore:** a conta de serviço do fluxo automático não tem permissão para publicá-las (HTTP 403). Cole o `firestore-producao.rules` em Firestore → Regras no console, ou dê a ela o papel *Firebase Rules Admin*.
 - **IA integrada:** os créditos da API Gemini são pré-pagos no AI Studio (projeto mosaico-sala → Faturamento). Sem saldo, a geração para e o professor vê “Os créditos de IA do projeto acabaram”.
-- **TTL:** quatro políticas no campo `expiresAt` (`rooms`, `members`, `envios`, `pacotes`), ver [OPERACAO-SALAS.md](OPERACAO-SALAS.md).
+- A limpeza no acesso dispensa serviço agendado e novas políticas de TTL. Veja [OPERACAO-SALAS.md](OPERACAO-SALAS.md).
 
 ## Licença e uso
 

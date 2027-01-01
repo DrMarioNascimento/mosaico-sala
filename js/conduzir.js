@@ -110,6 +110,9 @@ async function irDiretoParaEtapa(etapaId) {
 async function iniciar(conta) {
   E.conta = conta;
   $('login').hidden = true; $('abas').hidden = false;
+  // Verificar antes de restaurar, para que um navegador reaberto não renove a própria sala antiga.
+  const apagadas = await b.limparInativas();
+  for (const ref of apagadas) marcarPendente(ref.split('/')[1], false);
   const g = lerGuardado();
   if (g?.plano) { E.plano = g.plano; E.escolha = g.escolha; E.turma = g.turma || ''; E.aplicacaoId = g.aplicacaoId || null; E.origemTipo = g.origemTipo || null; E.origemId = g.origemId || null; }
   if (g?.atividade) { E.atividade = g.atividade; E.dispensadas = new Set(g.dispensadas || []); E.contingencias = g.contingencias || []; E.jogo = g.jogo || {}; if (!E.plano) { E.plano = g.atividade; E.escolha = escolhaInicial(g.atividade); } revalidar(); }
@@ -120,12 +123,11 @@ async function iniciar(conta) {
       else { E.codigo = null; salvar(); }
     } catch { E.codigo = null; }
   }
-  if (!E.codigo && await carregarPedido()) return faxina();
-  if (receberDoPlanejamento()) return faxina();
+  if (!E.codigo && await carregarPedido()) return;
+  if (receberDoPlanejamento()) return;
   mostrarAba(E.codigo ? 'conducao' : 'atividade');
   renderTudo();
   if (E.codigo && doPlanejamento()) avisoGeral('Há uma sala aberta. A atividade que veio do Planejamento entra assim que você encerrar esta sala.', 'alerta');
-  faxina();
 }
 
 // ---------------- abas ----------------
@@ -498,7 +500,7 @@ function renderSala() {
         h('a', { class: 'btn', href: urlP, target: '_blank' }, 'Abrir aba de participante'))),
     h('div', { class: 'cartao' },
       (s.encerradas || []).length > 0 && h('button', { class: 'btn bloco', style: { marginBottom: '10px' }, onclick: baixarRelatorio }, 'Baixar relatório da aula (planilha)'),
-      btnEncerrar, h('p', { class: 'sutil' }, 'Encerrar apaga participantes, envios e a sala. Os resultados não ficam guardados: baixe o relatório antes.')));
+      btnEncerrar, h('p', { class: 'sutil' }, 'Encerrar apaga participantes, envios e a sala. Com mais de uma hora sem atividade, a sala é apagada no seu próximo acesso. Os resultados não ficam guardados: baixe o relatório antes.')));
 }
 
 async function abrirSala() {
@@ -518,7 +520,10 @@ async function abrirSala() {
 function conectarSala(codigo) {
   E.codigo = codigo;
   inscricoes.forEach(f => f()); inscricoes = [];
+  const pararPresenca = b.manterPresenca(codigo);
+  inscricoes.push(pararPresenca);
   inscricoes.push(b.observarSala(codigo, s => {
+    if (!s || s.status !== 'open') pararPresenca();
     E.sala = s;
     if (!s) { E.codigo = null; salvar(); avisoGeral('A sala não existe mais.', 'alerta'); }
     renderSala(); renderGrupos(); renderConducao(); renderTopo();
@@ -565,24 +570,6 @@ async function encerrarSala() {
   E.codigo = null; E.sala = null; E.envios = []; E.membros = []; E.contingencias = []; E.jogo = {};
   salvar(); renderTudo();
   receberDoPlanejamento();   // “Dar esta aula” enquanto havia sala aberta: agora entra
-}
-
-/** Salas que ficaram abertas (aba fechada, internet caiu) são apagadas quando a mesma pessoa volta. */
-async function faxina() {
-  for (const c of pendentes()) {
-    if (c === E.codigo) continue;
-    try {
-      const s = await b.lerSala(c);
-      if (!s || s.owner !== E.conta.uid) { marcarPendente(c, false); continue; }
-      const criada = typeof s.createdAt === 'number' ? s.createdAt : s.createdAt?.toMillis?.() || 0;
-      if (s.status === 'closed' || Date.now() - criada > 6 * 3600e3) { await b.apagarSala(c); marcarPendente(c, false); }
-    } catch (e) { console.warn('faxina', c, e); }
-  }
-  // Salas da mesma conta abertas em outro aparelho: o servidor sabe quais são. Apaga as vencidas (prazo de 24 h) e as já fechadas.
-  for (const s of await b.listarMinhasSalas().catch(() => [])) {
-    if (s.codigo === E.codigo || !(s.status === 'closed' || (s.venceEm && s.venceEm < Date.now()))) continue;
-    try { await b.apagarSala(s.codigo); marcarPendente(s.codigo, false); } catch (e) { console.warn('faxina', s.codigo, e); }
-  }
 }
 
 // =====================================================================

@@ -86,11 +86,26 @@ service cloud.firestore {
     }
 
     match /rooms/{c} {
+      // Um único pulso por sala. Somente quem conduz ou já participa envia a hora do servidor.
+      match /sinais/{id} {
+        allow list: if dono(c) || admin();
+        allow create, update: if id == 'atividade' && signed() && sala(c).status == 'open'
+          && (dono(c) || exists(/databases/$(database)/documents/rooms/$(c)/members/$(request.auth.uid)))
+          && request.resource.data.keys().hasOnly(['recebido']) && request.resource.data.recebido == request.time;
+        allow delete: if dono(c) || admin();
+      }
+      function podeLimpar() {
+        let sinal = /databases/$(database)/documents/rooms/$(c)/sinais/atividade;
+        return mestre() && request.resource.data.status == 'closed'
+          && (resource.data.status == 'closed' || (request.time > resource.data.createdAt + duration.value(1, 'h')
+            && (!exists(sinal) || request.time > get(sinal).data.recebido + duration.value(1, 'h'))));
+      }
       allow get: if signed();
       // Administração vê todas; o professor lista só as próprias (faxina das vencidas abertas em outro aparelho).
       allow list: if admin() || (mestre() && resource.data.owner == request.auth.uid);
       allow create: if mestre() && c.matches('[0-9]{6}')
         && request.resource.data.owner == request.auth.uid
+        && !('limpezaPorInatividade' in request.resource.data)
         && request.resource.data.status == 'open'
         && request.resource.data.createdAt == request.time
         && request.resource.data.expiresAt is timestamp
@@ -98,7 +113,10 @@ service cloud.firestore {
       allow update: if signed() && resource.data.owner == request.auth.uid
         && request.resource.data.owner == resource.data.owner
         && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.expiresAt == resource.data.expiresAt;
+        && request.resource.data.expiresAt == resource.data.expiresAt
+        && ((!('limpezaPorInatividade' in resource.data) && !('limpezaPorInatividade' in request.resource.data))
+          || (podeLimpar() && request.resource.data.limpezaPorInatividade == request.time
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','entradaAberta','limpezaPorInatividade'])));
       allow delete: if admin() || (signed() && resource.data.owner == request.auth.uid);
 
       // Encerrar pela administração apaga a sala inteira: membros, pacotes e envios.
@@ -123,14 +141,15 @@ service cloud.firestore {
           (g == 'individual' && request.auth.uid in sala(c).nomes) ||
           request.auth.uid in sala(c).composicao.get(g, []) ||
           request.auth.uid in sala(c).leitoresExtra.get(g, []));
-        allow write: if dono(c);
+        allow create, update: if dono(c) && sala(c).status == 'open';
+        allow delete: if dono(c);
         allow list, delete: if admin();
       }
 
       match /envios/{id} {
         allow get: if signed() && (dono(c) || resource == null || resource.data.autor == request.auth.uid);
         allow list: if dono(c) || admin();
-        allow create: if signed() && envioValido(c, id, request.resource.data);
+        allow create: if signed() && sala(c).status == 'open' && envioValido(c, id, request.resource.data);
         allow delete: if dono(c) || admin();
         // Sem update: um envio confirmado nunca é sobrescrito.
       }

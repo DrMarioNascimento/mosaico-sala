@@ -4,6 +4,7 @@
     "ignore": [
       "firebase.json",
       "firestore.rules",
+      "firestore-producao.rules",
       "**/.*",
       "**/node_modules/**",
       "tests/**",
@@ -31,7 +32,7 @@
     "cleanUrls": true
   },
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firestore-producao.rules"
   },
   "emulators": {
     "firestore": {

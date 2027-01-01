@@ -8,6 +8,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.3.0/firebase-app.js';
 import { getAuth, signInAnonymously, GoogleAuthProvider, signInWithPopup, signOut } from 'https://www.gstatic.com/firebasejs/12.3.0/firebase-auth.js';
 import { getFirestore, doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, writeBatch, query, where } from 'https://www.gstatic.com/firebasejs/12.3.0/firebase-firestore.js';
+import { limparSalas, manterPresenca } from './salas-inativas.mjs';
 import { firebaseConfig } from './firebase-config.js';
 
 // ?perfil=N (simulador de aula): cada "celular" simulado usa uma instância própria do Firebase,
@@ -35,6 +36,8 @@ async function comPrazo(c, gravar) {
 
 export const backend = {
   modo: 'firebase',
+  limparInativas() { return limparSalas(firebaseConfig.projectId,auth.currentUser); },
+  manterPresenca(c) { return manterPresenca(firebaseConfig.projectId,auth.currentUser,'rooms',c); },
 
   async identificar() {
     await auth.authStateReady();
@@ -180,7 +183,12 @@ export const backend = {
 
   /** Encerrar apaga tudo da sessão: envios, pacotes, membros e a sala. */
   async apagarSala(c) {
-    for (const nome of ['envios', 'pacotes', 'members']) {
+    // Fechar primeiro impede novos envios e pulsos durante a exclusão.
+    const atual = await this.lerSala(c);
+    if (!atual) return;
+    if (atual.owner === auth.currentUser?.uid && atual.status !== 'closed')
+      await this.atualizarSala(c, { status:'closed', entradaAberta:false });
+    for (const nome of ['envios', 'pacotes', 'members', 'sinais']) {
       const docs = (await getDocs(collection(sala(c), nome))).docs;
       for (let i = 0; i < docs.length; i += 400) { const b = writeBatch(db); docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
     }

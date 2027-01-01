@@ -104,7 +104,8 @@ function conectar(c) {
   manterTelaAcesa();
   $('entrada').hidden = true; $('jogo').hidden = false;
   $('identidade').textContent = meuNome + ' · sala ' + c;
-  b.observarSala(c, s => { sala = s; sincronizarPacotes(); render(); }, () => aviso($('status'), 'Conexão interrompida. Confira sua internet.', 'erro'));
+  const pararPresenca = b.manterPresenca(c);
+  b.observarSala(c, s => { if (!s || s.status !== 'open') pararPresenca(); sala = s; sincronizarPacotes(); render(); }, () => aviso($('status'), 'Conexão interrompida. Confira sua internet.', 'erro'));
 }
 
 // ---------- conexão: aviso quando cai e tela acesa durante a atividade ----------
